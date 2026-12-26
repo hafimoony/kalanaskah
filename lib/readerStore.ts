@@ -2,10 +2,20 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { WorldEntry, ChoiceCondition, ChoiceEffect } from './supabase';
 
+export type FontScale = 'sm' | 'base' | 'lg' | 'xl';
+
+type HistorySnapshot = {
+  nodeId: string;
+  affinities: Record<string, number>;
+  inventory: string[];
+};
+
 type SavedProgress = {
   currentNodeId: string | null;
   affinities: Record<string, number>;
   inventory: string[];
+  history: HistorySnapshot[];
+  unlockedEndings: string[];
 };
 
 type ReaderState = {
@@ -13,7 +23,11 @@ type ReaderState = {
   currentNodeId: string | null;
   affinities: Record<string, number>;
   inventory: string[];
+  history: HistorySnapshot[];
+  unlockedEndings: string[];
+  fontSize: FontScale;
   savedSessions: Record<string, SavedProgress>;
+  setFontSize: (size: FontScale) => void;
   initSession: (
     storyId: string,
     startNodeId: string,
@@ -22,6 +36,8 @@ type ReaderState = {
   ) => void;
   canChoose: (conditions: ChoiceCondition[]) => boolean;
   makeChoice: (targetNodeId: string, effects: ChoiceEffect[]) => void;
+  undoChoice: () => void;
+  recordEnding: (nodeId: string) => void;
 };
 
 function buildInitialAffinities(entries: WorldEntry[]) {
@@ -41,7 +57,12 @@ export const useReaderStore = create<ReaderState>()(
       currentNodeId: null,
       affinities: {},
       inventory: [],
+      history: [],
+      unlockedEndings: [],
+      fontSize: 'base',
       savedSessions: {},
+
+      setFontSize: (size) => set({ fontSize: size }),
 
       initSession: (storyId, startNodeId, entries, forceRestart = false) => {
         const existing = get().savedSessions[storyId];
@@ -50,16 +71,22 @@ export const useReaderStore = create<ReaderState>()(
           set({
             activeStoryId: storyId,
             currentNodeId: existing.currentNodeId,
-            affinities: existing.affinities,
-            inventory: existing.inventory,
+            affinities: existing.affinities || {},
+            inventory: existing.inventory || [],
+            history: existing.history || [],
+            unlockedEndings: existing.unlockedEndings || [],
           });
           return;
         }
 
+        // Pertahankan koleksi ending yang sudah pernah dibuka meskipun pembaca mengulang cerita
+        const preservedEndings = existing?.unlockedEndings || [];
         const fresh: SavedProgress = {
           currentNodeId: startNodeId,
           affinities: buildInitialAffinities(entries),
           inventory: [],
+          history: [],
+          unlockedEndings: preservedEndings,
         };
 
         set((state) => ({
@@ -94,6 +121,17 @@ export const useReaderStore = create<ReaderState>()(
         const nextAffinities = { ...state.affinities };
         let nextInventory = [...state.inventory];
 
+        const nextHistory: HistorySnapshot[] = state.currentNodeId
+          ? [
+              ...state.history,
+              {
+                nodeId: state.currentNodeId,
+                affinities: { ...state.affinities },
+                inventory: [...state.inventory],
+              },
+            ]
+          : state.history;
+
         effects.forEach((eff) => {
           if (eff.type === 'affinity') {
             nextAffinities[eff.target_id] =
@@ -113,6 +151,8 @@ export const useReaderStore = create<ReaderState>()(
           currentNodeId: targetNodeId,
           affinities: nextAffinities,
           inventory: nextInventory,
+          history: nextHistory,
+          unlockedEndings: state.unlockedEndings,
         };
 
         set({
@@ -122,10 +162,57 @@ export const useReaderStore = create<ReaderState>()(
             : state.savedSessions,
         });
       },
+
+      undoChoice: () => {
+        const state = get();
+        if (state.history.length === 0) return;
+
+        const previous = state.history[state.history.length - 1];
+        const remainingHistory = state.history.slice(0, -1);
+
+        const updated: SavedProgress = {
+          currentNodeId: previous.nodeId,
+          affinities: previous.affinities,
+          inventory: previous.inventory,
+          history: remainingHistory,
+          unlockedEndings: state.unlockedEndings,
+        };
+
+        set({
+          ...updated,
+          savedSessions: state.activeStoryId
+            ? { ...state.savedSessions, [state.activeStoryId]: updated }
+            : state.savedSessions,
+        });
+      },
+
+      recordEnding: (nodeId) => {
+        const state = get();
+        if (!nodeId || state.unlockedEndings.includes(nodeId)) return;
+
+        const nextEndings = [...state.unlockedEndings, nodeId];
+        const updated: SavedProgress = {
+          currentNodeId: state.currentNodeId,
+          affinities: state.affinities,
+          inventory: state.inventory,
+          history: state.history,
+          unlockedEndings: nextEndings,
+        };
+
+        set({
+          unlockedEndings: nextEndings,
+          savedSessions: state.activeStoryId
+            ? { ...state.savedSessions, [state.activeStoryId]: updated }
+            : state.savedSessions,
+        });
+      },
     }),
     {
       name: 'kalanaskah-reader-progress',
-      partialize: (state) => ({ savedSessions: state.savedSessions }),
+      partialize: (state) => ({
+        savedSessions: state.savedSessions,
+        fontSize: state.fontSize,
+      }),
     }
   )
 );
