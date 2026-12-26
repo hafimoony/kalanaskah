@@ -4,39 +4,73 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Lock, ArrowLeft } from 'lucide-react';
 
-function getStorageKey(storyId: string) {
-  return `kalanaskah_unlocked_${storyId}`;
+export type PinPurpose = 'studio' | 'read_private' | 'visibility' | 'delete';
+
+function getStorageKey(storyId: string, scope: 'studio' | 'read_private') {
+  return `kalanaskah_${scope}_${storyId}`;
 }
 
-export function markStoryUnlocked(storyId: string) {
+export function markStoryUnlocked(
+  storyId: string,
+  scope: 'studio' | 'read_private' = 'studio'
+) {
   if (typeof window !== 'undefined') {
-    sessionStorage.setItem(getStorageKey(storyId), 'true');
+    sessionStorage.setItem(getStorageKey(storyId, scope), 'true');
   }
 }
 
-export function isStoryUnlocked(storyId: string, expectedPin?: string | null): boolean {
+export function isStoryUnlocked(
+  storyId: string,
+  expectedPin?: string | null,
+  scope: 'studio' | 'read_private' = 'studio'
+): boolean {
   if (typeof window === 'undefined') return false;
   const activePin = expectedPin?.trim() || process.env.NEXT_PUBLIC_AUTHOR_PIN?.trim();
   if (!activePin) return true;
-  return sessionStorage.getItem(getStorageKey(storyId)) === 'true';
+  return sessionStorage.getItem(getStorageKey(storyId, scope)) === 'true';
 }
 
 export function verifyStoryPin(
   storyId: string,
   inputPin: string,
-  expectedPin?: string | null
+  expectedPin?: string | null,
+  scope?: 'studio' | 'read_private'
 ): boolean {
   const activePin = expectedPin?.trim() || process.env.NEXT_PUBLIC_AUTHOR_PIN?.trim();
   if (!activePin || inputPin.trim() === activePin) {
-    markStoryUnlocked(storyId);
+    if (scope) markStoryUnlocked(storyId, scope);
     return true;
   }
   return false;
 }
 
+const PURPOSE_TEXT: Record<PinPurpose, { badge: string; title: string; desc: string }> = {
+  studio: {
+    badge: 'Akses Studio',
+    title: 'Masukkan PIN Studio',
+    desc: 'Masukkan kode PIN naskah ini untuk menyunting adegan dan alur cerita.',
+  },
+  read_private: {
+    badge: 'Bacaan Privat',
+    title: 'Naskah Terkunci PIN',
+    desc: 'Penulis mengatur naskah ini sebagai bacaan privat. Masukkan PIN akses dari penulis untuk mulai membaca.',
+  },
+  visibility: {
+    badge: 'Ubah Visibilitas',
+    title: 'Konfirmasi PIN Penulis',
+    desc: 'Masukkan PIN naskah untuk mengubah status antara Publik, Privat, atau Draf.',
+  },
+  delete: {
+    badge: 'Hapus Arsip',
+    title: 'Konfirmasi Hapus Naskah',
+    desc: 'Tindakan ini permanen. Masukkan PIN naskah untuk mengonfirmasi penghapusan.',
+  },
+};
+
 type Props = {
   storyId: string;
   expectedPin?: string | null;
+  purpose?: PinPurpose;
   onSuccess: () => void;
   onCancel?: () => void;
   isFullPage?: boolean;
@@ -45,6 +79,7 @@ type Props = {
 export default function AuthorPinGate({
   storyId,
   expectedPin,
+  purpose = 'studio',
   onSuccess,
   onCancel,
   isFullPage = false,
@@ -52,9 +87,14 @@ export default function AuthorPinGate({
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
 
+  const info = PURPOSE_TEXT[purpose];
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (verifyStoryPin(storyId, pin, expectedPin)) {
+    const scope =
+      purpose === 'studio' || purpose === 'read_private' ? purpose : undefined;
+
+    if (verifyStoryPin(storyId, pin, expectedPin, scope)) {
       setError(false);
       onSuccess();
     } else {
@@ -66,14 +106,12 @@ export default function AuthorPinGate({
     <div className="w-full max-w-sm bg-white border border-[#E5E2DC] rounded-lg p-6">
       <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#8C3B2B] mb-2">
         <Lock className="w-3.5 h-3.5" />
-        Akses Penulis Naskah
+        {info.badge}
       </div>
       <h2 className="font-serif text-2xl font-medium text-[#1C1917] mb-1">
-        Masukkan PIN Studio
+        {info.title}
       </h2>
-      <p className="text-xs text-[#57534E] mb-5 leading-relaxed">
-        Masukkan kode PIN yang dibuat oleh penulis naskah ini untuk menyunting alur atau menghapus arsip.
-      </p>
+      <p className="text-xs text-[#57534E] mb-5 leading-relaxed">{info.desc}</p>
 
       <form onSubmit={handleSubmit} className="space-y-3">
         <input
@@ -83,13 +121,13 @@ export default function AuthorPinGate({
             setPin(e.target.value);
             if (error) setError(false);
           }}
-          placeholder="Kode PIN penulis..."
+          placeholder="Masukkan PIN..."
           autoFocus
           className="w-full px-3 py-2 text-sm bg-[#FAF9F6] border border-[#E5E2DC] rounded focus:outline-none focus:border-[#1C1917] tracking-widest"
         />
 
         {error && (
-          <p className="text-xs text-[#8C3B2B]">PIN tidak sesuai dengan naskah ini.</p>
+          <p className="text-xs text-[#8C3B2B]">PIN tidak sesuai. Silakan coba lagi.</p>
         )}
 
         <div className="flex items-center gap-2 pt-1">
@@ -97,7 +135,7 @@ export default function AuthorPinGate({
             type="submit"
             className="flex-1 py-2 bg-[#1C1917] text-[#FAF9F6] text-xs font-medium rounded hover:bg-[#8C3B2B] transition-colors"
           >
-            Buka Akses
+            Konfirmasi
           </button>
           {isFullPage ? (
             <Link
