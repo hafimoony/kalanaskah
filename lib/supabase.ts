@@ -48,7 +48,7 @@ export type StoryNode = {
 };
 
 export type ChoiceCondition =
-  | { type: 'item'; target_id: string; operator: 'has' | 'not_has' }
+  | { type: 'item'; target_id: string; operator: 'has' | 'missing' | 'not_has' }
   | {
       type: 'affinity';
       target_id: string;
