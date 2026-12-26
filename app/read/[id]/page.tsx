@@ -13,6 +13,9 @@ import {
   ChoiceCondition,
 } from '@/lib/supabase';
 import { useReaderStore } from '@/lib/readerStore';
+import { useAuthStore } from '@/lib/authStore';
+import AuthorPinGate, { isStoryUnlocked } from '@/components/auth/AuthorPinGate';
+import AuthorAuthModal from '@/components/auth/AuthorAuthModal';
 import {
   ArrowLeft,
   RotateCcw,
@@ -22,6 +25,7 @@ import {
   Lock,
   X,
   PenTool,
+  EyeOff,
 } from 'lucide-react';
 
 const MOOD_STYLES: Record<
@@ -61,6 +65,7 @@ const MOOD_STYLES: Record<
 export default function ReadPage() {
   const params = useParams();
   const storyId = params.id as string;
+  const { user } = useAuthStore();
 
   const [story, setStory] = useState<Story | null>(null);
   const [entries, setEntries] = useState<WorldEntry[]>([]);
@@ -68,6 +73,9 @@ export default function ReadPage() {
   const [choices, setChoices] = useState<NodeChoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const [privateUnlocked, setPrivateUnlocked] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const {
     currentNodeId,
@@ -90,10 +98,21 @@ export default function ReadPage() {
         supabase.from('node_choices').select('*').eq('story_id', storyId),
       ]);
 
+      const fetchedStory = storyRes.data as Story | null;
       const fetchedNodes = nodesRes.data || [];
       const fetchedEntries = entriesRes.data || [];
 
-      if (storyRes.data) setStory(storyRes.data);
+      if (fetchedStory) {
+        setStory(fetchedStory);
+        if (fetchedStory.visibility === 'private') {
+          setPrivateUnlocked(
+            isStoryUnlocked(storyId, fetchedStory.author_pin, 'read_private')
+          );
+        } else {
+          setPrivateUnlocked(true);
+        }
+      }
+
       setEntries(fetchedEntries);
       setNodes(fetchedNodes);
       setChoices(choicesRes.data || []);
@@ -134,6 +153,58 @@ export default function ReadPage() {
     );
   }
 
+  // Proteksi Naskah Draf: hanya bisa diakses jika login sebagai pemilik akun naskah
+  if (story?.visibility === 'draft') {
+    const isOwner = Boolean(user && story.author_id && user.id === story.author_id);
+    if (!isOwner) {
+      return (
+        <div className="min-h-screen bg-[#FAF9F6] flex items-center justify-center px-6">
+          <div className="w-full max-w-sm bg-white border border-[#E5E2DC] rounded-lg p-6 space-y-4">
+            <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#8C3B2B]">
+              <EyeOff className="w-3.5 h-3.5" />
+              Naskah Draf
+            </div>
+            <h1 className="font-serif text-2xl font-medium text-[#1C1917]">
+              Bacaan Belum Dipublikasikan
+            </h1>
+            <p className="text-xs text-[#57534E] leading-relaxed">
+              Naskah ini masih berstatus draf dan hanya dapat dibuka oleh penulisnya.
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                onClick={() => setAuthModalOpen(true)}
+                className="flex-1 py-2 bg-[#1C1917] text-[#FAF9F6] text-xs font-medium rounded hover:bg-[#8C3B2B]"
+              >
+                Masuk Akun Penulis
+              </button>
+              <Link
+                href="/"
+                className="px-3 py-2 border border-[#E5E2DC] text-xs text-[#57534E] rounded hover:border-[#1C1917]"
+              >
+                Katalog
+              </Link>
+            </div>
+          </div>
+
+          {authModalOpen && <AuthorAuthModal onClose={() => setAuthModalOpen(false)} />}
+        </div>
+      );
+    }
+  }
+
+  // Proteksi Naskah Privat: wajib masukkan PIN bacaan
+  if (story?.visibility === 'private' && !privateUnlocked) {
+    return (
+      <AuthorPinGate
+        isFullPage
+        storyId={storyId}
+        expectedPin={story.author_pin}
+        purpose="read_private"
+        onSuccess={() => setPrivateUnlocked(true)}
+      />
+    );
+  }
+
   const activeNode = nodes.find((n) => n.id === currentNodeId) || null;
   const theme = MOOD_STYLES[activeNode?.mood || 'paper'];
   const currentChoices = choices.filter(
@@ -149,7 +220,6 @@ export default function ReadPage() {
     <div
       className={`min-h-screen transition-colors duration-500 ${theme.bg} ${theme.text} flex flex-col`}
     >
-      {/* Bilah Navigasi Atas */}
       <header
         className={`h-14 px-6 border-b ${theme.border} flex items-center justify-between sticky top-0 backdrop-blur-sm z-10`}
       >
@@ -198,7 +268,6 @@ export default function ReadPage() {
         </div>
       </header>
 
-      {/* Area Baca Utama */}
       <main className="flex-1 max-w-prose w-full mx-auto px-6 py-14 sm:py-20 flex flex-col justify-between">
         {!activeNode ? (
           <div className="space-y-4">
@@ -229,7 +298,6 @@ export default function ReadPage() {
               {activeNode.content}
             </div>
 
-            {/* Daftar Pilihan atau Penanda Akhir Cerita */}
             <footer className={`pt-8 border-t ${theme.border} space-y-3`}>
               {currentChoices.length === 0 ? (
                 <div className="space-y-4">
@@ -285,7 +353,6 @@ export default function ReadPage() {
         )}
       </main>
 
-      {/* Laci Status (Relasi & Inventaris) */}
       {drawerOpen && (
         <div className="fixed inset-0 z-30 flex justify-end bg-black/30">
           <div className="w-80 bg-[#FAF9F6] text-[#1C1917] h-full border-l border-[#E5E2DC] flex flex-col">
@@ -302,7 +369,6 @@ export default function ReadPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-6 text-sm">
-              {/* Relasi Karakter */}
               <section className="space-y-2.5">
                 <div className="text-xs font-mono uppercase tracking-wider text-[#78716C]">
                   Relasi Tokoh
@@ -334,7 +400,6 @@ export default function ReadPage() {
                 )}
               </section>
 
-              {/* Inventaris Barang */}
               <section className="space-y-2.5">
                 <div className="text-xs font-mono uppercase tracking-wider text-[#78716C]">
                   Barang Bawaan ({ownedItems.length})
