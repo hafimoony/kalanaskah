@@ -22,6 +22,9 @@ export type Story = {
   author_id?: string | null;
   author_username?: string | null;
   visibility?: StoryVisibility;
+  tags?: string[] | null;
+  kudos_count?: number;
+  read_count?: number;
   created_at: string;
 };
 
@@ -44,6 +47,7 @@ export type StoryNode = {
   pos_x: number;
   pos_y: number;
   is_start: boolean;
+  is_ending?: boolean;
   created_at: string;
 };
 
