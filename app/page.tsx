@@ -18,19 +18,29 @@ import {
   Globe,
   User,
   LogOut,
+  Heart,
+  Eye,
+  Clock,
+  Tag,
 } from 'lucide-react';
+
+type WordStats = Record<string, { words: number; minutes: number }>;
 
 export default function HomePage() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
 
   const [stories, setStories] = useState<Story[]>([]);
+  const [wordStats, setWordStats] = useState<WordStats>({});
+
   const [title, setTitle] = useState('');
   const [synopsis, setSynopsis] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
   const [customPin, setCustomPin] = useState('');
   const [initialVisibility, setInitialVisibility] = useState<StoryVisibility>('public');
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'public' | 'mine'>('public');
 
   const [loading, setLoading] = useState(true);
@@ -45,11 +55,27 @@ export default function HomePage() {
 
   async function fetchStories() {
     setLoading(true);
-    const { data } = await supabase
-      .from('stories')
-      .select('*')
-      .order('created_at', { ascending: false });
-    setStories(data || []);
+    const [storiesRes, nodesRes] = await Promise.all([
+      supabase.from('stories').select('*').order('created_at', { ascending: false }),
+      supabase.from('story_nodes').select('story_id, content'),
+    ]);
+
+    setStories(storiesRes.data || []);
+
+    const counts: Record<string, number> = {};
+    (nodesRes.data || []).forEach((n) => {
+      const words = (n.content || '').trim().split(/\s+/).filter(Boolean).length;
+      counts[n.story_id] = (counts[n.story_id] || 0) + words;
+    });
+
+    const computed: WordStats = {};
+    Object.entries(counts).forEach(([id, words]) => {
+      computed[id] = {
+        words,
+        minutes: Math.max(1, Math.ceil(words / 200)),
+      };
+    });
+    setWordStats(computed);
     setLoading(false);
   }
 
@@ -61,6 +87,11 @@ export default function HomePage() {
     if (!title.trim() || !customPin.trim() || creating) return;
     setCreating(true);
 
+    const parsedTags = tagsInput
+      .split(',')
+      .map((t) => t.trim().toLowerCase().replace(/^#/, ''))
+      .filter(Boolean);
+
     const { data: story, error } = await supabase
       .from('stories')
       .insert({
@@ -70,6 +101,7 @@ export default function HomePage() {
         author_id: user?.id || null,
         author_username: user?.username || null,
         visibility: initialVisibility,
+        tags: parsedTags,
       })
       .select()
       .single();
@@ -83,11 +115,13 @@ export default function HomePage() {
         pos_x: 250,
         pos_y: 120,
         is_start: true,
+        is_ending: false,
       });
 
       markStoryUnlocked(story.id, 'studio');
       setTitle('');
       setSynopsis('');
+      setTagsInput('');
       setCustomPin('');
       router.push(`/studio/${story.id}`);
     }
@@ -116,26 +150,40 @@ export default function HomePage() {
     fetchStories();
   }
 
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    stories.forEach((s) => {
+      if (activeTab === 'public' && (s.visibility || 'public') === 'draft') return;
+      if (activeTab === 'mine' && (!user || s.author_id !== user.id)) return;
+      (s.tags || []).forEach((t) => set.add(t));
+    });
+    return Array.from(set).slice(0, 12);
+  }, [stories, activeTab, user]);
+
   const visibleStories = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
 
     return stories.filter((s) => {
       const vis = s.visibility || 'public';
 
-      // Filter tab: Katalog Publik menyembunyikan semua naskah berstatus 'draft'
       if (activeTab === 'public') {
         if (vis === 'draft') return false;
       } else {
         if (!user || s.author_id !== user.id) return false;
       }
 
+      if (selectedTag && !(s.tags || []).includes(selectedTag)) {
+        return false;
+      }
+
       if (!keyword) return true;
       const inTitle = s.title.toLowerCase().includes(keyword);
       const inSynopsis = (s.synopsis || '').toLowerCase().includes(keyword);
       const inAuthor = (s.author_username || '').toLowerCase().includes(keyword);
-      return inTitle || inSynopsis || inAuthor;
+      const inTags = (s.tags || []).some((t) => t.toLowerCase().includes(keyword));
+      return inTitle || inSynopsis || inAuthor || inTags;
     });
-  }, [stories, activeTab, searchQuery, user]);
+  }, [stories, activeTab, searchQuery, selectedTag, user]);
 
   const publicCount = useMemo(
     () => stories.filter((s) => (s.visibility || 'public') !== 'draft').length,
@@ -253,6 +301,19 @@ export default function HomePage() {
 
                 <div>
                   <label className="block text-xs font-medium text-[#57534E] mb-1.5">
+                    Tag Genre / Trope (Pisahkan dengan koma)
+                  </label>
+                  <input
+                    type="text"
+                    value={tagsInput}
+                    onChange={(e) => setTagsInput(e.target.value)}
+                    placeholder="Contoh: angst, mystery, hurt-comfort"
+                    className="w-full px-3 py-2 text-sm bg-[#FAF9F6] border border-[#E5E2DC] rounded focus:outline-none focus:border-[#1C1917]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#57534E] mb-1.5">
                     Visibilitas Awal Naskah
                   </label>
                   <select
@@ -294,13 +355,16 @@ export default function HomePage() {
             </div>
           </section>
 
-          {/* Katalog & Pencarian */}
+          {/* Katalog, Pencarian, & Tag */}
           <section className="lg:col-span-7 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('public')}
+                  onClick={() => {
+                    setActiveTab('public');
+                    setSelectedTag(null);
+                  }}
                   className={`px-3 py-1.5 text-xs font-medium rounded border transition-colors ${
                     activeTab === 'public'
                       ? 'bg-[#1C1917] text-[#FAF9F6] border-[#1C1917]'
@@ -312,7 +376,10 @@ export default function HomePage() {
                 {user && (
                   <button
                     type="button"
-                    onClick={() => setActiveTab('mine')}
+                    onClick={() => {
+                      setActiveTab('mine');
+                      setSelectedTag(null);
+                    }}
                     className={`px-3 py-1.5 text-xs font-medium rounded border transition-colors ${
                       activeTab === 'mine'
                         ? 'bg-[#1C1917] text-[#FAF9F6] border-[#1C1917]'
@@ -325,17 +392,46 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Kotak Pencarian Keyword */}
             <div className="relative">
               <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari judul cerita, kata kunci sinopsis, atau penulis..."
+                placeholder="Cari judul, kata kunci sinopsis, tag, atau penulis..."
                 className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-[#E5E2DC] rounded-lg focus:outline-none focus:border-[#1C1917]"
               />
             </div>
+
+            {/* Filter Tag Klik */}
+            {allTags.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Tag className="w-3.5 h-3.5 text-[#78716C] mr-1" />
+                {selectedTag && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTag(null)}
+                    className="px-2 py-0.5 text-[11px] font-mono bg-[#8C3B2B] text-[#FAF9F6] rounded"
+                  >
+                    × Semua
+                  </button>
+                )}
+                {allTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
+                    className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+                      selectedTag === tag
+                        ? 'bg-[#1C1917] text-[#FAF9F6] border-[#1C1917]'
+                        : 'bg-white text-[#57534E] border-[#E5E2DC] hover:border-[#1C1917]'
+                    }`}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {loading ? (
               <div className="p-8 border border-dashed border-[#E5E2DC] rounded-lg text-center text-xs text-[#78716C]">
@@ -343,8 +439,8 @@ export default function HomePage() {
               </div>
             ) : visibleStories.length === 0 ? (
               <div className="p-8 border border-dashed border-[#E5E2DC] rounded-lg text-center text-xs text-[#78716C]">
-                {searchQuery.trim()
-                  ? `Tidak ada naskah yang cocok dengan kata kunci "${searchQuery}".`
+                {searchQuery.trim() || selectedTag
+                  ? 'Tidak ada naskah yang cocok dengan filter pencarian.'
                   : activeTab === 'mine'
                   ? 'Kamu belum memiliki naskah atau draf tersimpan.'
                   : 'Belum ada naskah publik di katalog.'}
@@ -352,13 +448,14 @@ export default function HomePage() {
             ) : (
               visibleStories.map((story) => {
                 const vis = story.visibility || 'public';
+                const stats = wordStats[story.id] || { words: 0, minutes: 1 };
                 return (
                   <article
                     key={story.id}
                     className="bg-white border border-[#E5E2DC] rounded-lg p-5 space-y-3 hover:border-[#1C1917] transition-colors"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0">
+                      <div className="space-y-1.5 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-serif text-lg font-medium text-[#1C1917]">
                             {story.title}
@@ -393,6 +490,37 @@ export default function HomePage() {
                         <p className="text-xs text-[#57534E] line-clamp-2 leading-relaxed">
                           {story.synopsis || 'Tidak ada sinopsis.'}
                         </p>
+
+                        {/* Tag Naskah */}
+                        {story.tags && story.tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {story.tags.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => setSelectedTag(t)}
+                                className="text-[10px] font-mono px-1.5 py-0.5 bg-[#FAF9F6] border border-[#E5E2DC] text-[#57534E] rounded hover:border-[#1C1917]"
+                              >
+                                #{t}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Statistik Waktu Baca, Kata, Pembaca, & Kudos */}
+                        <div className="flex items-center gap-3 pt-1 text-[11px] font-mono text-[#78716C] flex-wrap">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" />~{stats.minutes} mnt ({stats.words} kata)
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Eye className="w-3 h-3" />
+                            {story.read_count ?? 0}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[#8C3B2B]">
+                            <Heart className="w-3 h-3" />
+                            {story.kudos_count ?? 0}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
@@ -419,7 +547,6 @@ export default function HomePage() {
                       </div>
                     </div>
 
-                    {/* Pengatur Status Visibilitas (Wajib PIN saat diubah) */}
                     <div className="pt-2 border-t border-[#E5E2DC]/60 flex items-center justify-between text-[11px]">
                       <span className="text-[#78716C]">Status Naskah:</span>
                       <select
@@ -445,7 +572,6 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Modal Login / Register Penulis */}
       {authModalOpen && (
         <AuthorAuthModal
           onClose={() => setAuthModalOpen(false)}
@@ -457,7 +583,6 @@ export default function HomePage() {
         />
       )}
 
-      {/* Modal PIN Wajib untuk Hapus Naskah */}
       {deleteTarget && (
         <AuthorPinGate
           storyId={deleteTarget.id}
@@ -472,7 +597,6 @@ export default function HomePage() {
         />
       )}
 
-      {/* Modal PIN Wajib untuk Mengubah Status Publik / Privat / Draf */}
       {visibilityTarget && (
         <AuthorPinGate
           storyId={visibilityTarget.story.id}
