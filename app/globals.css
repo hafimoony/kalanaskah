@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    background-color: #FAF9F6;
+    color: #1C1917;
+  }
+
+  input,
+  textarea,
+  select {
+    color: #1C1917;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #A8A29E;
+  }
+}
+
+.react-flow__controls-button {
+  border-bottom: 1px solid #E5E2DC !important;
+  fill: #1C1917 !important;
+}
+
+.react-flow__attribution {
+  display: none;
+}
